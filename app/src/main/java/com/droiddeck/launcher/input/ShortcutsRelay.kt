@@ -138,7 +138,8 @@ class ShortcutsRelay : Service(), InputManager.InputDeviceListener {
         val claimed = java.util.concurrent.atomic.AtomicBoolean(false)
         val task = java.util.concurrent.FutureTask {
             claimed.compareAndSet(false, true) &&
-                (SystemKeyCapture.onKeyEvent(event) || HomeButtonShortcuts.onKeyEvent(this, event))
+                (SystemKeyCapture.onKeyEvent(event) || MouseSideButtons.onKeyEvent(event) ||
+                    HomeButtonShortcuts.onKeyEvent(this, event))
         }
         main.postAtFrontOfQueue(task)
         return try {
@@ -160,15 +161,20 @@ class ShortcutsRelay : Service(), InputManager.InputDeviceListener {
 
     override fun onUnbind(intent: Intent?): Boolean {
         HomeButtonShortcuts.release()
+        MouseSideButtons.release()
         return super.onUnbind(intent)
     }
 
     override fun onInputDeviceAdded(deviceId: Int) {}
     override fun onInputDeviceChanged(deviceId: Int) {}
-    override fun onInputDeviceRemoved(deviceId: Int) { HomeButtonShortcuts.onDeviceRemoved(deviceId) }
+    override fun onInputDeviceRemoved(deviceId: Int) {
+        HomeButtonShortcuts.onDeviceRemoved(deviceId)
+        MouseSideButtons.onDeviceRemoved(deviceId)
+    }
 
     override fun onDestroy() {
         HomeButtonShortcuts.release()
+        MouseSideButtons.release()
         bottomScreen?.stop()
         bottomScreen = null
         getSystemService(InputManager::class.java).unregisterInputDeviceListener(this)

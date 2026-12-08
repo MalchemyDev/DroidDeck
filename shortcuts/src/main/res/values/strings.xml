@@ -2,5 +2,5 @@
 <resources>
     <string name="app_name">DroidDeck system keys</string>
     <string name="service_name">DroidDeck system keys</string>
-    <string name="service_description">Keep Alt+Tab, the Win key and the Home button inside a focused DroidDeck session instead of Android.</string>
+    <string name="service_description">Keep Alt+Tab, the Win key, the Home button and mouse side buttons inside a focused DroidDeck session instead of Android.</string>
 </resources>

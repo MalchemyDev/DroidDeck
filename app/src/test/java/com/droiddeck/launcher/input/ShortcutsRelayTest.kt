@@ -8,6 +8,8 @@ import android.graphics.Rect
 import android.os.IBinder
 import android.os.Parcel
 import android.provider.Settings
+import android.view.InputDevice
+import android.view.KeyEvent
 import androidx.test.core.app.ApplicationProvider
 import com.droiddeck.launcher.core.SteamIntegration
 import com.droiddeck.shortcuts.Relay
@@ -53,6 +55,37 @@ class ShortcutsRelayTest {
             data.recycle()
             reply.recycle()
         }
+    }
+
+    /** The relay answers keys on the main thread, so the transaction runs off it while the looper is idled here. */
+    private fun key(binder: IBinder, action: Int, code: Int): Int {
+        val event = KeyEvent(0L, 0L, action, code, 0, 0, 7, 0, 0, InputDevice.SOURCE_MOUSE)
+        val result = java.util.concurrent.atomic.AtomicInteger(-1)
+        val sender = Thread {
+            val data = Parcel.obtain()
+            val reply = Parcel.obtain()
+            try {
+                data.writeInterfaceToken(Relay.DESCRIPTOR)
+                event.writeToParcel(data, 0)
+                ShadowBinder.setCallingUid(companionUid)
+                if (binder.transact(Relay.KEY, data, reply, 0)) {
+                    reply.setDataPosition(0)
+                    result.set(reply.readInt())
+                }
+            } finally {
+                ShadowBinder.reset()
+                data.recycle()
+                reply.recycle()
+            }
+        }
+        sender.start()
+        val deadline = System.currentTimeMillis() + 2_000
+        while (result.get() == -1 && System.currentTimeMillis() < deadline) {
+            shadowOf(android.os.Looper.getMainLooper()).idle()
+            Thread.sleep(5)
+        }
+        sender.join(2_000)
+        return result.get()
     }
 
     @Test fun droidDeckDeclaresNoAccessibilityService() {
@@ -115,5 +148,49 @@ class ShortcutsRelayTest {
         assertEquals(listOf(3, 1), windows.map { it.layer })
         assertEquals(listOf(Rect(0, 0, 1080, 1240), Rect(1, 2, 3, 4)), windows.map { it.bounds })
         assertEquals(listOf("guest.app", null), windows.map { it.pkg })
+    }
+
+    @Test fun mouseForwardReachesTheSessionAsAMouseButtonThroughTheRelay() {
+        installCompanion()
+        choose("${Relay.PACKAGE}/${Relay.SERVICE}")
+        val binder = Robolectric.buildService(ShortcutsRelay::class.java).create().get().onBind(Intent(Relay.ACTION))
+        val sends = mutableListOf<Pair<Int, Boolean>>()
+        MouseSideButtons.attach(this, enabled = { true }, send = { code, down -> sends.add(code to down) })
+        try {
+            assertEquals(1, key(binder, KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_FORWARD))
+            assertEquals(1, key(binder, KeyEvent.ACTION_UP, KeyEvent.KEYCODE_FORWARD))
+            assertEquals(listOf(MouseSideButtons.BTN_EXTRA to true, MouseSideButtons.BTN_EXTRA to false), sends)
+        } finally {
+            MouseSideButtons.detach(this)
+        }
+    }
+
+    @Test fun mouseBackReachesTheSessionAsTheSideButtonThroughTheRelay() {
+        installCompanion()
+        choose("${Relay.PACKAGE}/${Relay.SERVICE}")
+        val binder = Robolectric.buildService(ShortcutsRelay::class.java).create().get().onBind(Intent(Relay.ACTION))
+        val sends = mutableListOf<Pair<Int, Boolean>>()
+        MouseSideButtons.attach(this, enabled = { true }, send = { code, down -> sends.add(code to down) })
+        try {
+            assertEquals(1, key(binder, KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_BACK))
+            assertEquals(1, key(binder, KeyEvent.ACTION_UP, KeyEvent.KEYCODE_BACK))
+            assertEquals(listOf(MouseSideButtons.BTN_SIDE to true, MouseSideButtons.BTN_SIDE to false), sends)
+        } finally {
+            MouseSideButtons.detach(this)
+        }
+    }
+
+    @Test fun theRelayLeavesMouseSideKeysToAndroidWhenTheSessionIsAway() {
+        installCompanion()
+        choose("${Relay.PACKAGE}/${Relay.SERVICE}")
+        val binder = Robolectric.buildService(ShortcutsRelay::class.java).create().get().onBind(Intent(Relay.ACTION))
+        val sends = mutableListOf<Pair<Int, Boolean>>()
+        MouseSideButtons.attach(this, enabled = { false }, send = { code, down -> sends.add(code to down) })
+        try {
+            assertEquals(0, key(binder, KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_BACK))
+            assertTrue(sends.isEmpty())
+        } finally {
+            MouseSideButtons.detach(this)
+        }
     }
 }

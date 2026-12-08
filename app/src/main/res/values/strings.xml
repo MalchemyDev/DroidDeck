@@ -4315,7 +4315,7 @@
     <string name="integration_home_hint">Home opens the Steam menu in a session</string>
     <string name="integration_bluetooth">Bluetooth controllers</string>
     <string name="integration_bluetooth_hint">Lets DroidDeck connect to Steam Controllers and other Bluetooth pads</string>
-    <string name="integration_shortcuts_hint">Alt+Tab, Win key and Home button stay in the session</string>
+    <string name="integration_shortcuts_hint">Alt+Tab, Win key, Home button and mouse side buttons stay in the session</string>
     <string name="integration_shortcuts_maybe_restricted">Greyed out in Android? App info → ⋮ → Allow restricted settings</string>
     <string name="integration_shortcuts_install_failed">System keys didn\'t install</string>
     <string name="integration_shortcuts_install_failed_with">System keys didn\'t install: %1$s</string>

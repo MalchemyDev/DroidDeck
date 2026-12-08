@@ -854,6 +854,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
             dropMouseCursor()
             backQamInput.onDeviceRemoved(deviceId)
             mouseBackInput.onDeviceRemoved(deviceId)
+            com.droiddeck.launcher.input.MouseSideButtons.onDeviceRemoved(deviceId)
             joyConVr?.refresh()
             physicalInputBindings?.disconnected(deviceId)
             padBridge?.onDeviceRemoved(deviceId)
@@ -4011,6 +4012,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
             }
         }
         if (mouseBackHandled) return true
+        if (com.droiddeck.launcher.input.MouseSideButtons.onLocalKeyEvent(event, mouseToGuest)) return true
         val backToQam = !pipUi && !appTextFocus && (!menuOwnsController || backQamInput.awaitingTap) && !pcKeyboardOpen && !achievementsOpen &&
             !inputSettingsOpen && !gestureSettingsOpen &&
             SessionState.mode == SessionService.MODE_STEAM && SessionState.running && SessionState.firstFrameSeen &&
@@ -5924,7 +5926,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
                 if (evdevMouseActive) sendMouseDelta(event.x, event.y) else movePointer(event.x, event.y, fromMouse = true)
             MotionEvent.ACTION_BUTTON_PRESS, MotionEvent.ACTION_BUTTON_RELEASE -> {
                 if (evdevMouseActive) sendMouseDelta(event.x, event.y) else movePointer(event.x, event.y, fromMouse = true)
-                guestMouseButton(event.actionButton)?.let { heldButtons.set(8, it, event.actionMasked == MotionEvent.ACTION_BUTTON_PRESS) }
+                sendGuestMouseButton(event.actionButton, event.actionMasked == MotionEvent.ACTION_BUTTON_PRESS)
             }
             MotionEvent.ACTION_SCROLL -> {
                 val v = event.getAxisValue(MotionEvent.AXIS_VSCROLL)
@@ -5944,12 +5946,20 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
     private fun isTouchpad(d: InputDevice?): Boolean =
         d?.supportsSource(InputDevice.SOURCE_TOUCHPAD) == true
 
-    /** Android also sends the Back and Forward buttons as key events, so they are handled as keys. */
+    /** Android also sends the Back and Forward buttons as key events; their motion bits become mouse buttons 4 and 5. */
     private fun guestMouseButton(actionButton: Int): Int? = when (actionButton) {
         MotionEvent.BUTTON_SECONDARY -> PointerGestures.BTN_RIGHT
         MotionEvent.BUTTON_TERTIARY -> PointerGestures.BTN_MIDDLE
-        MotionEvent.BUTTON_BACK, MotionEvent.BUTTON_FORWARD -> null
+        MotionEvent.BUTTON_BACK -> com.droiddeck.launcher.input.MouseSideButtons.BTN_SIDE
+        MotionEvent.BUTTON_FORWARD -> com.droiddeck.launcher.input.MouseSideButtons.BTN_EXTRA
         else -> PointerGestures.BTN_LEFT
+    }
+
+    private fun sendGuestMouseButton(actionButton: Int, pressed: Boolean) {
+        val code = guestMouseButton(actionButton) ?: return
+        val side = code == com.droiddeck.launcher.input.MouseSideButtons.BTN_SIDE ||
+            code == com.droiddeck.launcher.input.MouseSideButtons.BTN_EXTRA
+        heldButtons.set(if (side) MOUSE_SIDE_MOTION_SOURCE else 8, code, pressed)
     }
 
     private fun pointerAttached(): Boolean = usbMouse.active || InputDevice.getDeviceIds().any { id ->
@@ -5972,6 +5982,10 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
     private fun sessionOwnsInput() =
         resumed && !drawerOpen && !pcKeyboardOpen && !achievementsOpen && !inputSettingsOpen &&
             !pipUi && !bottomOutputActive && !touchEditorOpen && !wowChatOnTop
+
+    private fun mouseHookOwnsInput() =
+        sessionOwnsInput() && !gestureSettingsOpen && window.decorView.hasWindowFocus() && !ended && !appTextFocus &&
+            !SessionState.suspended && !(::loading.isInitialized && (loading.visible || loading.ended))
 
     private fun updatePointerCapture() {
         if (!::surfaceView.isInitialized) return
@@ -6086,7 +6100,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         when (event.actionMasked) {
             MotionEvent.ACTION_BUTTON_PRESS, MotionEvent.ACTION_BUTTON_RELEASE -> {
                 if (pad && event.actionMasked == MotionEvent.ACTION_BUTTON_PRESS) capturedTouchpad.buttonPressed()
-                guestMouseButton(event.actionButton)?.let { heldButtons.set(8, it, event.actionMasked == MotionEvent.ACTION_BUTTON_PRESS) }
+                sendGuestMouseButton(event.actionButton, event.actionMasked == MotionEvent.ACTION_BUTTON_PRESS)
             }
             else -> if (pad) return onCapturedTouchpad(event)
         }
@@ -6336,8 +6350,9 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
 
     private fun releaseHeldPointerInput() {
         mouseBackInput.cancel()
+        com.droiddeck.launcher.input.MouseSideButtons.cancel(this)
         cancelPen(releaseKey = true)
-        heldButtons.release(1 or 2 or 8 or 16)
+        heldButtons.release(1 or 2 or 8 or 16 or MOUSE_SIDE_KEY_SOURCE or MOUSE_SIDE_MOTION_SOURCE)
     }
 
     private fun releaseHeldKeys() {
@@ -6723,6 +6738,10 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
             setPressed = { padBridge?.setHomeGuidePressed(it) },
             onCancel = { padBridge?.cancelHomeGuide() },
         )
+        com.droiddeck.launcher.input.MouseSideButtons.attach(this,
+            enabled = ::mouseHookOwnsInput,
+            send = { code, down -> heldButtons.set(MOUSE_SIDE_KEY_SOURCE, code, down) },
+        )
         updatePointerCapture()
         if (!pipUi) { sessionClipboard.start(); sessionTextInput.start() }
         updatePadMotion()
@@ -6767,6 +6786,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
     private fun departureCleanup() {
         com.droiddeck.launcher.input.SystemKeyCapture.detach(this)
         com.droiddeck.launcher.input.HomeButtonShortcuts.detach(this)
+        com.droiddeck.launcher.input.MouseSideButtons.detach(this)
         if (runtimeRemovalBlocked) return
         physicalShortcuts.clear()
         backQamInput.cancel()
@@ -7376,6 +7396,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
         if (!hasFocus) com.droiddeck.launcher.input.HomeButtonShortcuts.cancel(this)
+        if (!hasFocus) com.droiddeck.launcher.input.MouseSideButtons.cancel(this)
         if (!hasFocus) backQamInput.cancel()
         if (!hasFocus) backTaps.cancel()
         if (!hasFocus) mouseBackInput.cancel()
@@ -7450,6 +7471,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         if (AgentGuest.readyListener === agentReadyListener) AgentGuest.readyListener = null
         if (com.droiddeck.launcher.agent.AgentAttachments.gameFrame === gameFrame) com.droiddeck.launcher.agent.AgentAttachments.gameFrame = null
         com.droiddeck.launcher.input.HomeButtonShortcuts.detach(this)
+        com.droiddeck.launcher.input.MouseSideButtons.detach(this)
         gamescopeConvarRequests.shutdownNow()
         backQamInput.cancel()
         steamVrRecovery.close()
@@ -7606,9 +7628,10 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         private const val KEY_END = 107
         private const val FIELD_READ_MS = 600L
         private const val FIELD_SETTLE_MS = 200L
-        private const val BTN_SIDE = 0x113
-        private const val BTN_EXTRA = 0x114
-        private val USB_MOUSE_BUTTONS = intArrayOf(PointerGestures.BTN_LEFT, PointerGestures.BTN_RIGHT, PointerGestures.BTN_MIDDLE, BTN_SIDE, BTN_EXTRA)
+        private val USB_MOUSE_BUTTONS = intArrayOf(PointerGestures.BTN_LEFT, PointerGestures.BTN_RIGHT, PointerGestures.BTN_MIDDLE,
+            com.droiddeck.launcher.input.MouseSideButtons.BTN_SIDE, com.droiddeck.launcher.input.MouseSideButtons.BTN_EXTRA)
+        private const val MOUSE_SIDE_KEY_SOURCE = 128
+        private const val MOUSE_SIDE_MOTION_SOURCE = 256
         private const val POINTER_CAPTURE_GRANT_MS = 500L
         private const val DESKTOP_GRAB_TAP_MS = 500L
         private const val DESKTOP_GRAB_MAX_TAPS = 8
